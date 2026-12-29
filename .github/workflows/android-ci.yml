@@ -7,8 +7,12 @@ on:
   pull_request:
     branches: [main]
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  build:
+  build-and-release:
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -27,13 +31,96 @@ jobs:
           gradle-version: "8.8"
 
       - name: Run unit tests
-        run: gradle testDebugUnitTest
+        run: gradle testDebugUnitTest --no-daemon
 
-      - name: Build Debug APK
-        run: gradle assembleDebug
+      - name: Build minified release APK
+        run: gradle assembleRelease --no-daemon
 
-      - name: Upload APK artifact
+      - name: Align, sign, and verify APK
+        id: sign
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          if [[ "${GITHUB_REF_TYPE}" != "tag" ]]; then
+            TAG="dev-${GITHUB_SHA::7}"
+          fi
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+
+          mkdir -p dist
+          APK_NAME="Freefall-Android-${TAG}.apk"
+          echo "apk_name=${APK_NAME}" >> "$GITHUB_OUTPUT"
+
+          BUILD_TOOLS_DIR="$(ls -d ${ANDROID_HOME}/build-tools/* | sort -V | tail -n 1)"
+          keytool -genkeypair -v -keystore dist/release.jks \
+            -storepass freefall-ci -keypass freefall-ci \
+            -alias freefall -keyalg RSA -keysize 2048 -validity 10000 \
+            -dname "CN=Freefall Android, OU=OpenSource, O=Freefall, L=Seoul, C=KR"
+
+          "${BUILD_TOOLS_DIR}/zipalign" -v -p 4 \
+            app/build/outputs/apk/release/app-release-unsigned.apk \
+            dist/aligned.apk
+
+          "${BUILD_TOOLS_DIR}/apksigner" sign \
+            --ks dist/release.jks \
+            --ks-key-alias freefall \
+            --ks-pass pass:freefall-ci \
+            --key-pass pass:freefall-ci \
+            --out "dist/${APK_NAME}" \
+            dist/aligned.apk
+
+          "${BUILD_TOOLS_DIR}/apksigner" verify --print-certs "dist/${APK_NAME}"
+          (cd dist && sha256sum "${APK_NAME}" > SHA256SUMS)
+          ls -lh "dist/${APK_NAME}" dist/SHA256SUMS
+          cat dist/SHA256SUMS
+
+      - name: Upload workflow artifact
         uses: actions/upload-artifact@v4
         with:
-          name: freefall-android-debug-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
+          name: freefall-android-${{ steps.sign.outputs.tag }}
+          path: |
+            dist/${{ steps.sign.outputs.apk_name }}
+            dist/SHA256SUMS
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.sign.outputs.tag }}
+          APK_NAME: ${{ steps.sign.outputs.apk_name }}
+        run: |
+          SHA="$(awk '{print $1}' dist/SHA256SUMS)"
+          cat <<EOF > dist/release-notes.md
+          ## Freefall for Android ${TAG}
+
+          [\`walidboulanouar/freefall\` v0.4.0](https://github.com/walidboulanouar/freefall/releases/tag/v0.4.0)을 모델로 구현한 안드로이드 음성·화면 AI 에이전트입니다.
+
+          ### 바로 다운로드 & 설치
+          1. 아래 **Assets**에서 **\`${APK_NAME}\`** 를 다운로드합니다 (R8 최적화·v2/v3 서명 완료).
+          2. Android 10 이상(화면 캡처 권장 Android 11+) 기기에서 설치합니다 (*알 수 없는 앱 설치* 허용 필요).
+          3. 앱 온보딩 안내에 따라 모델/API 키(또는 키 없이 체험 가능한 **Demo** / 로컬 **Ollama**)를 선택하고 **접근성(Freefall 화면 에이전트)**, **다른 앱 위에 표시**, **마이크** 권한을 허용합니다.
+
+          ### 주요 기능 (Freefall v0.4.0 패리티)
+          - **4가지 모드**: **Drive**(실제 탭·스와이프·스크롤 + 원탭 Stop 필), **Background**(시맨틱 접근성 액션 전용), **Dry-run**(미리보기), **Guide**(화면 위 답변 카드 + 화살표/박스/단계 뱃지 잉크 드로잉, 조작 명령 코드 레벨 차단)
+          - **멀티 프로바이더 SSE 스트리밍**: 기본 플래너 **GPT-6.1 Terra** (\`openrouter:openai/gpt-6.1-terra\`), OpenAI, Anthropic, Google Gemini, DeepSeek, 로컬 Ollama/OpenAI 호환 서버, 오프라인 Demo
+          - **즉각 명령어 (~1 ms, 모델 호출 없음)**: 한국어/영어/스페인어 (\`스크롤 내려\`, \`조금 더\`, \`뒤로 가기\`, \`홈으로\`, \`유튜브 열어\`, \`open naver.com\`, 단일 일치 \`저장 눌러\`)
+          - **v0.4.0 안전 게이트 & 단계별 재검증**:
+            - 로그인·결제·서명·시스템 권한·저장된 API 키 유출 시 **항상 확인(Always-ask)**
+            - 오프라인 미지원 라틴어 가드(\`#3552\`), 비밀번호 관리자 픽셀 블랙아웃 & Private 모드(단일 앱 제한)
+            - 단계 직후 화면/접근성 재검증(Readback), 거짓 \`done\` 차단 및 3턴 무변화 조기 중단
+            - **하드웨어 킬스위치**: 볼륨 내리기 2회 또는 Esc 2회(1초 이내)로 즉시 중단
+          - **음성, Live 모드(Preview) & 원격 Brain**: 온디바이스 Android 음성인식, \`127.0.0.1\` 로컬 Whisper, Gemini Live / OpenAI Realtime, 데스크톱 \`freefall serve\` WebSocket 페어링
+
+          ### 무결성 검증 (\`SHA256SUMS\`)
+          \`\`\`bash
+          sha256sum -c SHA256SUMS
+          \`\`\`
+          - \`${APK_NAME}\`: \`${SHA}\`
+          EOF
+
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" "dist/${APK_NAME}" dist/SHA256SUMS --clobber
+            gh release edit "${TAG}" --title "Freefall for Android ${TAG}" --notes-file dist/release-notes.md
+          else
+            gh release create "${TAG}" "dist/${APK_NAME}" dist/SHA256SUMS \
+              --title "Freefall for Android ${TAG}" \
+              --notes-file dist/release-notes.md
+          fi
