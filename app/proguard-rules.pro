@@ -1,0 +1,5 @@
+-keepattributes *Annotation*, Signature, InnerClasses, EnclosingMethod
+-keep class kotlinx.serialization.** { *; }
+-keep class com.freefall.android.core.protocol.** { *; }
+-dontwarn okhttp3.**
+-dontwarn okio.**

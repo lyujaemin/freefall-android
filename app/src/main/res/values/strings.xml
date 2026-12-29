@@ -1,0 +1,7 @@
+<resources>
+    <string name="app_name">Freefall</string>
+    <string name="accessibility_service_label">Freefall Screen Agent</string>
+    <string name="accessibility_service_description">Reads on-screen UI controls (never password fields), captures screen frames for your chosen AI model, performs taps/swipes/typing in Drive or Background mode, and listens for double-pressing Volume Down or Esc to stop immediately.</string>
+    <string name="notification_channel_name">Freefall Companion</string>
+    <string name="notification_channel_desc">Live status and one-tap Stop control while Freefall is active.</string>
+</resources>

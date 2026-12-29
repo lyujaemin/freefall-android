@@ -1,0 +1,7 @@
+<resources>
+    <string name="app_name">Freefall</string>
+    <string name="accessibility_service_label">Freefall 화면 에이전트</string>
+    <string name="accessibility_service_description">화면의 UI 요소(비밀번호 입력란 제외)를 읽고, 선택한 AI 모델에 화면을 전달하며, Drive 또는 Background 모드에서 터치/스크롤/입력을 수행합니다. 볼륨 내리기 또는 Esc 키를 두 번 누르면 즉시 중단됩니다.</string>
+    <string name="notification_channel_name">Freefall 컴패니언</string>
+    <string name="notification_channel_desc">Freefall 실행 중 실시간 상태 표시 및 원탭 중지 컨트롤입니다.</string>
+</resources>
