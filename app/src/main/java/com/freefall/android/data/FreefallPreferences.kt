@@ -11,6 +11,7 @@ import com.freefall.android.core.model.LiveProviderType
 import com.freefall.android.core.model.ProviderType
 import com.freefall.android.core.model.SttBackend
 import com.freefall.android.core.model.TaskRecord
+import com.freefall.android.core.model.ThinkingLevel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -27,6 +28,7 @@ data class FreefallSettingsState(
     val privateAppName: String? = null,
     val provider: ProviderType = ProviderType.OPENROUTER,
     val modelPerProvider: Map<String, String> = emptyMap(),
+    val thinkingLevel: ThinkingLevel = ThinkingLevel.AUTO,
     val customBaseUrl: String = ProviderType.OLLAMA.defaultBaseUrl,
     val deciderBackend: DeciderBackend = DeciderBackend.LOCAL_HEURISTIC,
     val consentedCompanies: Set<String> = emptySet(),
@@ -206,6 +208,7 @@ class FreefallPreferences(context: Context) {
             privateAppName = prefs.getString("private_app", null),
             provider = ProviderType.fromId(prefs.getString("provider", ProviderType.OPENROUTER.id)),
             modelPerProvider = modelsMap,
+            thinkingLevel = ThinkingLevel.fromWire(prefs.getString("thinking_level", ThinkingLevel.AUTO.wireValue)),
             customBaseUrl = prefs.getString("custom_base_url", ProviderType.OLLAMA.defaultBaseUrl) ?: ProviderType.OLLAMA.defaultBaseUrl,
             deciderBackend = DeciderBackend.entries.firstOrNull { it.id == prefs.getString("decider", DeciderBackend.LOCAL_HEURISTIC.id) }
                 ?: DeciderBackend.LOCAL_HEURISTIC,
@@ -243,6 +246,7 @@ class FreefallPreferences(context: Context) {
             .putString("private_app", s.privateAppName)
             .putString("provider", s.provider.id)
             .putString("models_per_provider", json.encodeToString(s.modelPerProvider))
+            .putString("thinking_level", s.thinkingLevel.wireValue)
             .putString("custom_base_url", s.customBaseUrl)
             .putString("decider", s.deciderBackend.id)
             .putStringSet("consented_companies", s.consentedCompanies)

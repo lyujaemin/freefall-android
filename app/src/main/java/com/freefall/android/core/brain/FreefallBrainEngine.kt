@@ -388,10 +388,12 @@ class FreefallBrainEngine(
                         it.appName.equals(currentTable?.appName, ignoreCase = true)
                 }
 
+                val useNorm1000 = provider.usesNorm1000Coordinates
                 val sysPrompt = PromptBuilder.systemPrompt(
                     mode = settings.mode,
                     hasElementTable = (currentTable?.size ?: 0) > 0,
-                    languageCode = settings.sttLanguage
+                    languageCode = settings.sttLanguage,
+                    norm1000 = useNorm1000
                 )
                 val userContext = PromptBuilder.buildTurnContext(
                     task = task.title,
@@ -402,14 +404,16 @@ class FreefallBrainEngine(
                     notesForActiveApp = activeAppNotes,
                     userMemory = settings.userMemory,
                     pendingTasks = listOf(task) + queue.toList(),
-                    verifierFeedback = verifierFeedback
+                    verifierFeedback = verifierFeedback,
+                    norm1000 = useNorm1000
                 )
                 verifierFeedback = null
 
                 val parser = LineParser(
                     elements = currentTable,
                     frameWidth = currentFrame?.width ?: 1080,
-                    frameHeight = currentFrame?.height ?: 2400
+                    frameHeight = currentFrame?.height ?: 2400,
+                    norm1000 = useNorm1000
                 )
 
                 val turnExecuted = mutableListOf<Command>()

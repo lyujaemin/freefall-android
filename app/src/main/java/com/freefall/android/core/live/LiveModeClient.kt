@@ -66,7 +66,8 @@ class LiveModeClient(
         droppedChunks.set(0)
 
         val request = when (provider) {
-            LiveProviderType.GEMINI_LIVE -> {
+            LiveProviderType.GEMINI_LIVE,
+            LiveProviderType.GEMINI_LIVE_DUPLEX -> {
                 val url = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=${apiKey.trim()}"
                 Request.Builder().url(url).build()
             }
@@ -117,7 +118,8 @@ class LiveModeClient(
         }
         val b64 = Base64.getEncoder().encodeToString(pcm16kBytes)
         val payload = when (activeProvider) {
-            LiveProviderType.GEMINI_LIVE -> JSONObject().put(
+            LiveProviderType.GEMINI_LIVE,
+            LiveProviderType.GEMINI_LIVE_DUPLEX -> JSONObject().put(
                 "realtimeInput",
                 JSONObject().put(
                     "mediaChunks",
@@ -138,7 +140,8 @@ class LiveModeClient(
         if (ws.queueSize() > 512 * 1024) return
         val b64 = Base64.getEncoder().encodeToString(frame.jpegBytes)
         val payload = when (activeProvider) {
-            LiveProviderType.GEMINI_LIVE -> JSONObject().put(
+            LiveProviderType.GEMINI_LIVE,
+            LiveProviderType.GEMINI_LIVE_DUPLEX -> JSONObject().put(
                 "realtimeInput",
                 JSONObject().put(
                     "mediaChunks",
@@ -180,7 +183,8 @@ class LiveModeClient(
                 "or `say` to display a short reply. Never bypass safety confirmations."
 
         when (provider) {
-            LiveProviderType.GEMINI_LIVE -> {
+            LiveProviderType.GEMINI_LIVE,
+            LiveProviderType.GEMINI_LIVE_DUPLEX -> {
                 val tools = JSONArray().put(
                     JSONObject().put(
                         "functionDeclarations",
@@ -235,7 +239,8 @@ class LiveModeClient(
     private fun handleServerMessage(ws: WebSocket, text: String) {
         val obj = runCatching { JSONObject(text) }.getOrNull() ?: return
         when (activeProvider) {
-            LiveProviderType.GEMINI_LIVE -> {
+            LiveProviderType.GEMINI_LIVE,
+            LiveProviderType.GEMINI_LIVE_DUPLEX -> {
                 val toolCall = obj.optJSONObject("toolCall")
                 if (toolCall != null) {
                     val calls = toolCall.optJSONArray("functionCalls") ?: return

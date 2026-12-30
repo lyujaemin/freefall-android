@@ -10,8 +10,9 @@
   - **Dry-run**: Captures, reads UI controls, runs the planner & safety gate, and flies the Canopy Drop companion with target circles — never touches your screen.
   - **Guide**: Patient teacher with a pen — writes a full on-screen **Answer Card** and draws overlay annotations (`point`, `box`, `circle`, `arrow`, `step` badges, `pen`, `marker`) while hard-refusing every acting command.
 - **Model-Agnostic Thin SSE Clients (No Vendor SDKs)**:
-  - Default planner: **GPT-6.1 Terra** (`openrouter:openai/gpt-6.1-terra` or `openai:gpt-6.1-terra`).
-  - Supports **OpenRouter**, **OpenAI**, **Anthropic** (Claude Fable 5.2 / Opus 5.6 / Haiku 5.5), **Google Gemini**, **DeepSeek**, local **Ollama / LM Studio / vLLM / OpenAI-compatible** servers, and offline **Demo** (`fake:demo`, no API key).
+  - Supports **Google Gemini** (**Gemini Helium `gemini-helium`**, **Gemini 4 Neon `gemini-4-neon`**, **Gemini 4 Carbon `gemini-4-carbon`**, **Gemini 4 Hydrogen `gemini-4-hydrogen`**, **Gemini 3.5 Flash-Lite**) with automatic Gemini 4 protocol handling (no deprecated `temperature`, configurable Thinking Level `Auto`/`Minimal`/`Low`/`Medium`/`High`/`Extra` + `THINKING_HEADROOM`, `thought: true` part filtering, and `0-1000` normalized coordinate grid).
+  - Also supports **OpenRouter** (`openai/gpt-6.1-terra`, `google/gemini-helium`, `google/gemini-4-neon`, `google/gemini-4-carbon`, Claude 5), **OpenAI**, **Anthropic**, **DeepSeek**, local **Ollama / Gemma 4 / Qwen VL**, and offline **Demo** (`fake:demo`, no API key).
+  - Live Mode supports **Gemini 4 Live (`gemini-4-live`)**, **Gemini Live Duplex 1 (`gemini-live-duplex-1`)**, and **OpenAI Realtime**.
   - Remembers your chosen model per provider across switches and relaunches.
 - **Instant Commands (~1 ms, Zero Model Call)**:
   - Supports English, Korean, and Spanish: `"scroll down"`, `"스크롤 올려"`, `"again"` / `"조금 더"` (within 15 s), `"back"` / `"뒤로"`, `"home"` / `"홈으로"`, `"open YouTube"`, `"유튜브 열어"`, `"open naver.com"`, and single-match `"Press Save"` / `"저장 눌러"`.

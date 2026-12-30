@@ -41,6 +41,7 @@ import com.freefall.android.core.model.LiveProviderType
 import com.freefall.android.core.model.ModelCatalog
 import com.freefall.android.core.model.ProviderType
 import com.freefall.android.core.model.SttBackend
+import com.freefall.android.core.model.ThinkingLevel
 import com.freefall.android.ui.theme.FreefallPalette
 
 @Composable
@@ -162,6 +163,22 @@ fun SettingsScreen(controller: FreefallController) {
 
             if (!pingStatus.isNullOrBlank()) {
                 Text(pingStatus!!, style = MaterialTheme.typography.bodySmall, color = FreefallPalette.Sky)
+            }
+
+            if (settings.provider == ProviderType.GEMINI || settings.provider == ProviderType.OPENROUTER) {
+                Text("Thinking / Reasoning level (Gemini Helium, Neon, Carbon)", style = MaterialTheme.typography.labelLarge)
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    ThinkingLevel.entries.forEach { level ->
+                        FilterChip(
+                            selected = settings.thinkingLevel == level,
+                            onClick = { controller.prefs.update { it.copy(thinkingLevel = level) } },
+                            label = { Text(level.label) }
+                        )
+                    }
+                }
             }
 
             Text("Decision model (safety check)", style = MaterialTheme.typography.labelLarge)
@@ -308,7 +325,10 @@ fun SettingsScreen(controller: FreefallController) {
                 onCheckedChange = { v -> controller.prefs.update { it.copy(speakRepliesEnabled = v) } }
             )
             Text("Live mode provider (preview)", style = MaterialTheme.typography.labelLarge)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 LiveProviderType.entries.forEach { lp ->
                     FilterChip(
                         selected = settings.liveProvider == lp,

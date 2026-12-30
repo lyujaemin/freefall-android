@@ -189,7 +189,7 @@ fun OnboardingFlow(
                 2 -> {
                     Text("Pick your AI model", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
                     Text(
-                        "GPT-6.1 Terra is the v0.4.0 default planner. Switch anytime to Claude, Gemini, DeepSeek, local Ollama, or try offline Demo without a key.",
+                        "Pick Gemini Helium, Gemini 4 Neon/Carbon, GPT-6.1 Terra, Claude Fable/Opus, DeepSeek, local Ollama, or try offline Demo without a key.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -219,7 +219,7 @@ fun OnboardingFlow(
                     val presets = ModelCatalog.presetsFor(settings.provider)
                     if (presets.isNotEmpty()) {
                         Text("Recommended models", style = MaterialTheme.typography.labelLarge)
-                        presets.take(4).forEach { preset ->
+                        presets.take(6).forEach { preset ->
                             FilterChip(
                                 selected = customModelInput == preset.modelId,
                                 onClick = {

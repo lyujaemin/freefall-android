@@ -327,7 +327,8 @@ class FreefallController(private val appContext: Context) {
         }
         val lp = s.liveProvider
         val key = when (lp) {
-            LiveProviderType.GEMINI_LIVE -> keyStore.getApiKey(ProviderType.GEMINI)
+            LiveProviderType.GEMINI_LIVE,
+            LiveProviderType.GEMINI_LIVE_DUPLEX -> keyStore.getApiKey(ProviderType.GEMINI)
             LiveProviderType.OPENAI_REALTIME -> keyStore.getApiKey(ProviderType.OPENAI)
         }
         if (key.isNullOrBlank()) {
@@ -478,7 +479,8 @@ class FreefallController(private val appContext: Context) {
             provider = settings.value.provider,
             modelId = settings.value.activeModelId,
             apiKey = keyStore.getApiKey(settings.value.provider),
-            baseUrl = settings.value.activeBaseUrl
+            baseUrl = settings.value.activeBaseUrl,
+            thinkingLevel = settings.value.thinkingLevel
         )
     )
 

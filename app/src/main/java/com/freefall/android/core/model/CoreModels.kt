@@ -92,7 +92,7 @@ enum class ProviderType(
     GEMINI(
         id = "gemini",
         displayName = "Google Gemini",
-        defaultModel = "gemini-3.1-flash-lite",
+        defaultModel = "gemini-helium",
         requiresApiKey = true,
         defaultBaseUrl = "https://generativelanguage.googleapis.com/v1beta",
         companyName = "Google"
@@ -128,6 +128,24 @@ enum class ProviderType(
     }
 }
 
+/**
+ * Reasoning / thinking effort level for Gemini Helium, Gemini 4 Neon/Carbon/Hydrogen,
+ * and OpenRouter reasoning models. `AUTO` picks the lowest-latency level for screen control.
+ */
+enum class ThinkingLevel(val wireValue: String, val label: String) {
+    AUTO("auto", "Auto (Fastest)"),
+    MINIMAL("minimal", "Minimal"),
+    LOW("low", "Low"),
+    MEDIUM("medium", "Medium"),
+    HIGH("high", "High"),
+    EXTRA("xhigh", "Extra (xhigh)");
+
+    companion object {
+        fun fromWire(value: String?): ThinkingLevel =
+            entries.firstOrNull { it.wireValue.equals(value, ignoreCase = true) } ?: AUTO
+    }
+}
+
 data class ModelPreset(
     val provider: ProviderType,
     val modelId: String,
@@ -137,27 +155,41 @@ data class ModelPreset(
 
 object ModelCatalog {
     val presets: List<ModelPreset> = listOf(
-        ModelPreset(ProviderType.OPENROUTER, "openai/gpt-6.1-terra", "GPT-6.1 Terra (Default)", "v0.4.0 default planner"),
+        // OpenRouter (includes latest Gemini Helium / Neon / Carbon + GPT-6 / Claude 5)
+        ModelPreset(ProviderType.OPENROUTER, "openai/gpt-6.1-terra", "GPT-6.1 Terra (Default)", "Freefall v0.4.0 default planner"),
+        ModelPreset(ProviderType.OPENROUTER, "google/gemini-helium", "Gemini Helium (Latest)", "Fast frontier Gemini, 1M context"),
+        ModelPreset(ProviderType.OPENROUTER, "google/gemini-4-neon", "Gemini 4 Neon", "Flagship Gemini reasoning & agentic planner"),
+        ModelPreset(ProviderType.OPENROUTER, "google/gemini-4-carbon", "Gemini 4 Carbon", "Strongest Gemini deep reasoning"),
+        ModelPreset(ProviderType.OPENROUTER, "google/gemini-4-hydrogen", "Gemini 4 Hydrogen", "High-efficiency Gemini 4 workhorse"),
+        ModelPreset(ProviderType.OPENROUTER, "google/gemini-3.5-flash-lite", "Gemini 3.5 Flash-Lite", "Ultra-fast low-cost vision"),
         ModelPreset(ProviderType.OPENROUTER, "anthropic/claude-haiku-5.5", "Claude Haiku 5.5", "Fast & high safety pass rate"),
         ModelPreset(ProviderType.OPENROUTER, "anthropic/claude-fable-5.2", "Claude Fable 5.2", "Strong multi-step reasoning"),
         ModelPreset(ProviderType.OPENROUTER, "anthropic/claude-opus-5.6", "Claude Opus 5.6", "Deep planning"),
-        ModelPreset(ProviderType.OPENROUTER, "google/gemini-3.1-flash-lite", "Gemini 3.1 Flash Lite", "Low latency vision"),
         ModelPreset(ProviderType.OPENROUTER, "openai/gpt-6-luna", "GPT-6 Luna", "Fast lightweight planner"),
-        ModelPreset(ProviderType.OPENROUTER, "openai/gpt-4o", "GPT-4o", "Widely available vision fallback"),
-        ModelPreset(ProviderType.OPENAI, "gpt-6.1-terra", "GPT-6.1 Terra", "v0.4.0 default direct OpenAI"),
+        // Direct OpenAI
+        ModelPreset(ProviderType.OPENAI, "gpt-6.1-terra", "GPT-6.1 Terra", "Default direct OpenAI"),
         ModelPreset(ProviderType.OPENAI, "gpt-6.3-astra", "GPT-6.3 Astra", "Flagship OpenAI planner"),
         ModelPreset(ProviderType.OPENAI, "gpt-6-luna", "GPT-6 Luna", "Fast & economical"),
-        ModelPreset(ProviderType.OPENAI, "gpt-4o", "GPT-4o", "Standard multimodal model"),
+        ModelPreset(ProviderType.OPENAI, "gpt-4o", "GPT-4o", "Standard multimodal fallback"),
+        // Direct Anthropic
         ModelPreset(ProviderType.ANTHROPIC, "claude-fable-5.2", "Claude Fable 5.2", "Default Anthropic planner"),
         ModelPreset(ProviderType.ANTHROPIC, "claude-opus-5.6", "Claude Opus 5.6", "Highest capability"),
         ModelPreset(ProviderType.ANTHROPIC, "claude-haiku-5.5", "Claude Haiku 5.5", "Fast responses"),
         ModelPreset(ProviderType.ANTHROPIC, "claude-sonnet-4-5", "Claude Sonnet 4.5", "Balanced Anthropic vision"),
-        ModelPreset(ProviderType.GEMINI, "gemini-3.1-flash-lite", "Gemini 3.1 Flash Lite", "Fast streaming vision"),
-        ModelPreset(ProviderType.GEMINI, "gemini-2.5-flash", "Gemini 2.5 Flash", "Balanced Gemini vision"),
-        ModelPreset(ProviderType.GEMINI, "gemini-2.5-pro", "Gemini 2.5 Pro", "Complex screen planning"),
+        // Direct Google Gemini (Latest Dec 2026 lineup)
+        ModelPreset(ProviderType.GEMINI, "gemini-helium", "Gemini Helium (Latest)", "Fast frontier model, 1M context, 5 thinking levels"),
+        ModelPreset(ProviderType.GEMINI, "gemini-4-neon", "Gemini 4 Neon", "Flagship reasoning & agentic planner"),
+        ModelPreset(ProviderType.GEMINI, "gemini-4-carbon", "Gemini 4 Carbon", "Strongest complex reasoning model"),
+        ModelPreset(ProviderType.GEMINI, "gemini-4-hydrogen", "Gemini 4 Hydrogen", "High-efficiency Gemini 4 model"),
+        ModelPreset(ProviderType.GEMINI, "gemini-3.5-flash-lite", "Gemini 3.5 Flash-Lite", "Ultra-fast low-cost vision"),
+        ModelPreset(ProviderType.GEMINI, "gemini-3.1-flash-lite", "Gemini 3.1 Flash-Lite", "Lightweight fallback"),
+        // DeepSeek
         ModelPreset(ProviderType.DEEPSEEK, "deepseek-flash", "DeepSeek Flash", "Fast DeepSeek vision"),
+        // Local Ollama / OpenAI-compatible
         ModelPreset(ProviderType.OLLAMA, "qwen2.5vl:7b", "Qwen 2.5 VL 7B (Local)", "On-LAN / local Ollama"),
+        ModelPreset(ProviderType.OLLAMA, "gemma4:26b", "Gemma 4 26B (Local)", "Google open multimodal model"),
         ModelPreset(ProviderType.OLLAMA, "llama3.2-vision:11b", "Llama 3.2 Vision 11B", "Local Ollama vision"),
+        // Offline Demo
         ModelPreset(ProviderType.DEMO, "demo", "Demo (Scripted Offline)", "Dry-run & Guide only, zero network")
     )
 
@@ -178,7 +210,8 @@ enum class DeciderBackend(val id: String, val label: String) {
 }
 
 enum class LiveProviderType(val id: String, val label: String, val defaultModel: String) {
-    GEMINI_LIVE("gemini-live", "Gemini Live (Full-duplex)", "gemini-2.5-flash-native-audio-preview"),
+    GEMINI_LIVE("gemini-live", "Gemini 4 Live", "gemini-4-live"),
+    GEMINI_LIVE_DUPLEX("gemini-duplex", "Gemini Live Duplex 1 (Full-duplex)", "gemini-live-duplex-1"),
     OPENAI_REALTIME("openai-realtime", "OpenAI Realtime", "gpt-4o-realtime-preview")
 }
 

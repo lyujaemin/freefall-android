@@ -32,11 +32,15 @@ object PromptBuilder {
     fun systemPrompt(
         mode: InputMode,
         hasElementTable: Boolean,
-        languageCode: String? = null
+        languageCode: String? = null,
+        norm1000: Boolean = false
     ): String {
         val base = if (mode == InputMode.GUIDE) GUIDE_SYSTEM_PROMPT else ACTION_SYSTEM_PROMPT
         val sb = StringBuilder(base)
 
+        if (norm1000) {
+            sb.append("\n\nCoordinate space: write ALL coordinates on a 0-1000 grid over the attached screenshot (0 0 is top-left, 1000 1000 is bottom-right).")
+        }
         if (mode == InputMode.BACKGROUND) {
             sb.append("\n\n").append(BACKGROUND_HINT)
         }
@@ -60,10 +64,14 @@ object PromptBuilder {
         notesForActiveApp: List<AppNoteEntry>,
         userMemory: String?,
         pendingTasks: List<TaskRecord>,
-        verifierFeedback: String? = null
+        verifierFeedback: String? = null,
+        norm1000: Boolean = false
     ): String = buildString {
         appendLine("Task: $task")
-        appendLine("Screen: ${frameWidth}x${frameHeight} px (Android)")
+        appendLine(
+            if (norm1000) "Screen: ${frameWidth}x${frameHeight} px (Android; write coordinates on 0-1000 grid)"
+            else "Screen: ${frameWidth}x${frameHeight} px (Android)"
+        )
         elements?.appName?.let { app ->
             appendLine("Active app: ${plainNote(app)} (${elements.packageName ?: ""})")
         }
@@ -89,7 +97,7 @@ object PromptBuilder {
 
         if (elements != null && elements.size > 0) {
             appendLine("Accessibility elements (prefer #N over pixel coordinates):")
-            elements.toPromptLines().forEach { appendLine(it) }
+            elements.toPromptLines(norm1000 = norm1000).forEach { appendLine(it) }
             if (elements.truncated) {
                 appendLine("(list truncated; scroll to see more elements)")
             }
