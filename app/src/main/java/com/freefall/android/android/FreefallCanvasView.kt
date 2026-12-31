@@ -14,6 +14,7 @@ import android.view.View
 import com.freefall.android.core.brain.OverlayDrawing
 import com.freefall.android.core.model.BuddyState
 import com.freefall.android.core.model.FlightSpeed
+import com.freefall.android.macro.model.DryRunOverlayTarget
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.hypot
@@ -27,6 +28,7 @@ import kotlin.math.sin
  *   voice-reactive listening rings, error shake, and emerald done burst
  * - Full Guide & action ink renderer (`box`, `highlight`, `circle`, `ellipse`, `line`,
  *   curved `arrow`, `stroke`/`pen`/`marker`, numbered `step` badges, `label`, glass `card`)
+ * - Hybrid Macro Dry-Run crosshair/ring target visualizer
  */
 class FreefallCanvasView(context: Context) : View(context) {
 
@@ -52,6 +54,9 @@ class FreefallCanvasView(context: Context) : View(context) {
     private val drawings = mutableListOf<OverlayDrawing>()
     private var sayBubbleText: String? = null
     private var sayBubbleExpiresMs: Long = 0L
+
+    private var dryRunTarget: DryRunOverlayTarget? = null
+    private var dryRunExpiresUptimeMs: Long = 0L
 
     private val density = resources.displayMetrics.density
 
@@ -149,6 +154,18 @@ class FreefallCanvasView(context: Context) : View(context) {
         invalidate()
     }
 
+    fun showDryRunTarget(target: DryRunOverlayTarget, durationMs: Long = 6_000L) {
+        dryRunTarget = target
+        dryRunExpiresUptimeMs = SystemClock.uptimeMillis() + durationMs
+        invalidate()
+    }
+
+    fun clearDryRunTargets() {
+        dryRunTarget = null
+        dryRunExpiresUptimeMs = 0L
+        invalidate()
+    }
+
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         val nowUptime = SystemClock.uptimeMillis()
@@ -167,6 +184,17 @@ class FreefallCanvasView(context: Context) : View(context) {
             val alpha = if (d.keep || remainingMs > 800L) 1f else (remainingMs / 800f).coerceIn(0f, 1f)
             if (!d.keep) needsNextFrame = true
             drawOverlayShape(canvas, d, alpha)
+        }
+
+        // 1b. Render Hybrid Macro Dry-Run target crosshair & ring
+        val dry = dryRunTarget
+        if (dry != null && nowUptime < dryRunExpiresUptimeMs) {
+            val rem = dryRunExpiresUptimeMs - nowUptime
+            val alpha = if (rem > 700L) 1f else (rem / 700f).coerceIn(0f, 1f)
+            drawDryRunCrosshair(canvas, dry, alpha)
+            needsNextFrame = true
+        } else if (dry != null && nowUptime >= dryRunExpiresUptimeMs) {
+            dryRunTarget = null
         }
 
         // 2. Render say bubble (if active)
@@ -214,6 +242,42 @@ class FreefallCanvasView(context: Context) : View(context) {
         if (needsNextFrame) {
             postInvalidateOnAnimation()
         }
+    }
+
+    private fun drawDryRunCrosshair(canvas: Canvas, target: DryRunOverlayTarget, alpha: Float) {
+        val colorRgb = when (target.source.lowercase()) {
+            "ai" -> 0xFF6233      // Canopy orange for AI popup coordinate
+            "cache" -> 0x1FA971   // Emerald green for 0-cost popup cache
+            else -> 0x5E9BFF      // Sky blue for local macro tap
+        }
+        val cx = target.pixelX.toFloat()
+        val cy = target.pixelY.toFloat()
+        val outerR = 28f * density
+        val innerR = 7f * density
+        val arm = 40f * density
+
+        // Semi-transparent halo
+        fillPaint.color = withAlpha(colorRgb, alpha * 0.22f)
+        canvas.drawCircle(cx, cy, outerR, fillPaint)
+
+        // High-contrast dark outline + colored crosshair & ring
+        drawPaint.strokeWidth = 4.5f * density
+        drawPaint.color = withAlpha(0x111319, alpha * 0.85f)
+        canvas.drawCircle(cx, cy, outerR, drawPaint)
+        canvas.drawLine(cx - arm, cy, cx + arm, cy, drawPaint)
+        canvas.drawLine(cx, cy - arm, cx, cy + arm, drawPaint)
+
+        drawPaint.strokeWidth = 2.4f * density
+        drawPaint.color = withAlpha(colorRgb, alpha)
+        canvas.drawCircle(cx, cy, outerR, drawPaint)
+        canvas.drawLine(cx - arm, cy, cx + arm, cy, drawPaint)
+        canvas.drawLine(cx, cy - arm, cx, cy + arm, drawPaint)
+
+        fillPaint.color = withAlpha(colorRgb, alpha)
+        canvas.drawCircle(cx, cy, innerR, fillPaint)
+
+        val tagText = "[DRY] ${target.label.take(24)} (${target.normalizedX},${target.normalizedY})"
+        drawTag(canvas, tagText, cx - 40f * density, cy - outerR - 10f * density, colorRgb, alpha)
     }
 
     private fun drawTrail(canvas: Canvas) {

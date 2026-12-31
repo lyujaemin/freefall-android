@@ -1,9 +1,22 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.kotlin.serialization)
 }
+
+val localProps = Properties().apply {
+    val file = rootProject.file("local.properties")
+    if (file.exists()) {
+        file.inputStream().use { load(it) }
+    }
+}
+val defaultOpenRouterKey: String = (localProps.getProperty("OPENROUTER_API_KEY") ?: "")
+    .trim()
+    .replace("\\", "\\\\")
+    .replace("\"", "\\\"")
 
 android {
     namespace = "com.freefall.android"
@@ -13,8 +26,10 @@ android {
         applicationId = "com.freefall.android"
         minSdk = 29
         targetSdk = 35
-        versionCode = 41
-        versionName = "0.4.1"
+        versionCode = 42
+        versionName = "0.5.0"
+
+        buildConfigField("String", "DEFAULT_OPENROUTER_API_KEY", "\"$defaultOpenRouterKey\"")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {

@@ -30,8 +30,8 @@ jobs:
         with:
           gradle-version: "8.8"
 
-      - name: Run unit tests
-        run: gradle testDebugUnitTest --no-daemon
+      - name: Run unit tests and Android Lint
+        run: gradle testDebugUnitTest lintDebug --no-daemon
 
       - name: Build minified release APK
         run: gradle assembleRelease --no-daemon
@@ -91,22 +91,23 @@ jobs:
           cat <<EOF > dist/release-notes.md
           ## Freefall for Android ${TAG}
 
-          [\`walidboulanouar/freefall\` v0.4.0](https://github.com/walidboulanouar/freefall/releases/tag/v0.4.0)을 모델로 구현한 안드로이드 음성·화면 AI 에이전트입니다.
+          [\`walidboulanouar/freefall\` v0.4.0](https://github.com/walidboulanouar/freefall/releases/tag/v0.4.0)을 모델로 구현한 안드로이드 음성·화면 AI 에이전트에 **하이브리드 매크로(0원 로컬 반복 터치) + \`Qwen3.7 Flash\` 단일 턴 팝업 예외 처리 에이전트**가 통합된 릴리즈입니다.
 
           ### 바로 다운로드 & 설치
           1. 아래 **Assets**에서 **\`${APK_NAME}\`** 를 다운로드합니다 (R8 최적화·v2/v3 서명 완료).
-          2. Android 10 이상(화면 캡처 권장 Android 11+) 기기에서 설치합니다 (*알 수 없는 앱 설치* 허용 필요).
-          3. 앱 온보딩 안내에 따라 모델/API 키(또는 키 없이 체험 가능한 **Demo** / 로컬 **Ollama**)를 선택하고 **접근성(Freefall 화면 에이전트)**, **다른 앱 위에 표시**, **마이크** 권한을 허용합니다.
+          2. Android 11 이상(Android 14/15/16+ 권장, 4GB RAM 저메모리 최적화) 기기에서 설치합니다 (*알 수 없는 앱 설치* 허용 필요).
+          3. 앱에서 **접근성(Freefall 화면 에이전트)**, **다른 앱 위에 표시**, **알림** 권한을 허용하고 \`Macro\` 탭 또는 \`Settings\` 탭에서 OpenRouter / DashScope / Gemini API 키를 안전하게 저장합니다.
 
-          ### 주요 기능 (Freefall v0.4.0 패리티 + 최신 Gemini 4 / Helium·Neon 지원)
-          - **최신 Google Gemini 모델 완전 지원 (직접 API & OpenRouter)**:
-            - **Gemini Helium (\`gemini-helium\`)**, **Gemini 4 Neon (\`gemini-4-neon\`)**, **Gemini 4 Carbon (\`gemini-4-carbon\`)**, **Gemini 4 Hydrogen (\`gemini-4-hydrogen\`)**, **Gemini 3.5 Flash-Lite (\`gemini-3.5-flash-lite\`)**
-            - Gemini 4 / Helium API 호환 처리: 폐지된 \`temperature\` 파라미터 자동 생략, **Thinking Level**(\`Auto\`/\`Minimal\`/\`Low\`/\`Medium\`/\`High\`/\`Extra\`) + \`THINKING_HEADROOM\` 적용, \`thought: true\` 내부 추론 파트 필터링, Gemini \`0-1000\` 정규화 좌표 자동 변환, OpenRouter \`reasoning is mandatory\` 자동 재시도
-            - Live 모드: **Gemini 4 Live (\`gemini-4-live\`)**, **Gemini Live Duplex 1 (\`gemini-live-duplex-1\`)**, OpenAI Realtime 지원
-          - **4가지 모드**: **Drive**(실제 탭·스와이프·스크롤 + 원탭 Stop 필), **Background**(시맨틱 접근성 액션 전용), **Dry-run**(미리보기), **Guide**(화면 위 답변 카드 + 화살표/박스/단계 뱃지 잉크 드로잉, 조작 명령 코드 레벨 차단)
-          - **멀티 프로바이더 SSE 스트리밍**: OpenRouter, Google Gemini, OpenAI(GPT-6.1 Terra 등), Anthropic(Claude Fable/Opus/Haiku 5), DeepSeek, 로컬 Ollama(Gemma 4 / Qwen VL), 오프라인 Demo
-          - **즉각 명령어 (~1 ms, 모델 호출 없음)**: 한국어/영어/스페인어 (\`스크롤 내려\`, \`조금 더\`, \`뒤로 가기\`, \`홈으로\`, \`유튜브 열어\`, \`open naver.com\`, 단일 일치 \`저장 눌러\`)
-          - **안전 게이트 & 단계별 재검증**: 로그인·결제·서명·시스템 권한·저장된 API 키 유출 시 항상 확인, 오프라인 미지원 라틴어 가드(\`#3552\`), 비밀번호 관리자 픽셀 블랙아웃 & Private 모드, 볼륨 내리기/Esc 2회 킬스위치
+          ### v0.5.0 신규 기능 — 하이브리드 매크로 + Qwen3.7 Flash 팝업 예외 처리
+          - **평시 0원 오프라인 로컬 반복 터치**: \`AccessibilityService.dispatchGesture()\` + 보수적 랜덤 지터로 비행기 모드에서도 로컬 반복 재생. 스크린샷 프리뷰 위 직접 탭 좌표 보정 및 \`Qwen3.7 Flash\` 시퀀스 자동 학습 지원.
+          - **다중 Anchor & 3중 팝업(이상 화면) 감지**: 드래그/박스로 등록한 고정 UI 다중 영역 \`dHash\` 일치율 하락 + 모달 딤(휘도 급감) + 프레임 정지(Freeze) + 연속 N회 디바운스.
+          - **자가 학습형 로컬 팝업 캐시(0원 우선 처리)**: 5-그리드 \`dHash\` 매칭으로 재발 팝업을 AI 호출 없이 즉시 닫고, 복귀 실패 시 캐시 자동 무효화 후 AI로 에스컬레이션.
+          - **\`Qwen3.7 Flash\` 단일 턴 팝업 해결 (OpenRouter & Alibaba DashScope)**: 대화 히스토리 미누적, 프롬프트 캐시 최적화 고정 시스템 프롬프트, 1차 non-thinking → 복귀 실패 시 2차 thinking 재시도 + 선택적 1회 폴백 모델, 중괄호 밸런스 JSON 추출 및 \`0..1000\` 좌표·결제/삭제/광고 블랙리스트 로컬 강제 \`abort\`.
+          - **Android 15/16+ 캡처 안전장치 & 관측성**: \`takeScreenshot(Display.DEFAULT_DISPLAY)\` + \`Mutex\`/최소 간격 가드(\`1500ms\`) + \`HardwareBuffer\`/\`Bitmap\` 즉시 해제, 10분 내 3회 연속 실패 서킷 브레이커 & 고우선순위 알림, Dry-Run 십자선 타깃 오버레이, 최소화 가능한 플로팅 매크로 컨트롤, 토큰·USD/KRW 비용 대시보드 및 로그 내보내기.
+
+          ### 기존 Freefall v0.4.x + Gemini Helium/Neon 기능 유지
+          - **Google Gemini 최신 모델**: Gemini Helium(\`gemini-helium\`), Gemini 4 Neon/Carbon/Hydrogen, Gemini 4 Live / Live Duplex 1 지원.
+          - **4가지 실행 모드**: Drive / Background / Dry-run / Guide, 즉각 명령어(~1 ms), 4단계 안전 게이트, 비밀번호 관리자 블랙아웃, 볼륨 내리기/Esc 2연타 비상 정지.
 
           ### 무결성 검증 (\`SHA256SUMS\`)
           \`\`\`bash

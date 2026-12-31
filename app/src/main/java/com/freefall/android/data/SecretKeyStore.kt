@@ -4,6 +4,7 @@ import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
+import com.freefall.android.BuildConfig
 import com.freefall.android.core.model.ProviderType
 import com.freefall.android.core.security.SecretRedactor
 import java.security.KeyStore
@@ -21,6 +22,11 @@ class SecretKeyStore(context: Context) {
     private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
     init {
+        // Optional debug convenience: seed OpenRouter key from local.properties once if vault is empty
+        val buildDefault = BuildConfig.DEFAULT_OPENROUTER_API_KEY.trim()
+        if (buildDefault.isNotEmpty() && getSecret("api_key_${ProviderType.OPENROUTER.id}").isNullOrBlank()) {
+            saveSecret("api_key_${ProviderType.OPENROUTER.id}", buildDefault)
+        }
         syncAllToRedactor()
     }
 
@@ -28,11 +34,24 @@ class SecretKeyStore(context: Context) {
         saveSecret("api_key_${provider.id}", rawKey)
     }
 
-    fun getApiKey(provider: ProviderType): String? =
-        getSecret("api_key_${provider.id}")
+    fun getApiKey(provider: ProviderType): String? {
+        val stored = getSecret("api_key_${provider.id}")
+        if (!stored.isNullOrBlank()) return stored
+        if (provider == ProviderType.OPENROUTER) {
+            return BuildConfig.DEFAULT_OPENROUTER_API_KEY.trim().ifEmpty { null }
+        }
+        return null
+    }
 
     fun hasApiKey(provider: ProviderType): Boolean =
         !getApiKey(provider).isNullOrBlank()
+
+    fun saveDashScopeApiKey(rawKey: String) {
+        saveSecret("api_key_dashscope", rawKey)
+    }
+
+    fun getDashScopeApiKey(): String? =
+        getSecret("api_key_dashscope")
 
     fun saveRemoteBrainToken(token: String) {
         saveSecret("remote_brain_token", token)
@@ -63,6 +82,7 @@ class SecretKeyStore(context: Context) {
         for (provider in ProviderType.entries) {
             getApiKey(provider)?.let { SecretRedactor.registerSecret(it) }
         }
+        getDashScopeApiKey()?.let { SecretRedactor.registerSecret(it) }
         getRemoteBrainToken()?.let { SecretRedactor.registerSecret(it) }
     }
 

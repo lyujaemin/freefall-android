@@ -30,12 +30,19 @@
   - Full-duplex **Live Mode** preview (Gemini Live & OpenAI Realtime WebSocket).
   - Optional **Freefall Protocol v1 WebSocket** client to pair with a desktop `freefall serve` brain.
 
+- **Hybrid Macro + Qwen3.7 Flash Popup Exception Agent (v0.5.0)**:
+  - **0-Cost Offline Local Macro Loop**: Repeats normalized (`0..1000`) tap sequences via `AccessibilityService.dispatchGesture()` with conservative micro random jitter (works in airplane mode with zero AI calls).
+  - **Multi-Region Anchor & 3-Factor Anomaly Detection**: User-dragged fixed UI Anchor boxes (`dHash` mismatch ratio), Modal Dim luminance drop, and Frame Freeze detection with consecutive N-tick debounce and per-game profiles.
+  - **Self-Learning Local Popup Cache (0-Cost First)**: 5-grid `dHash` fingerprint dismisses recurring popups locally at zero cost; auto-invalidates on recovery failure before escalating to AI.
+  - **Stateless Single-Turn `Qwen3.7 Flash` Solver**: OpenRouter (`qwen/qwen3.7-flash`, `reasoning: {enabled: false/true}`) and Alibaba DashScope compatible endpoints, immutable prompt-cache-optimized system prompt, non-thinking -> thinking hybrid retry, optional 1-time fallback model, strict JSON extraction + `0..1000` validation + Korean/English payment/delete/ad blacklist forced `abort`.
+  - **Safety, Capture Guard & Observability**: Android 11–16+ `takeScreenshot(Display.DEFAULT_DISPLAY)` with `Mutex` + minimum interval guard (`1500ms`), immediate `HardwareBuffer`/`Bitmap` disposal for 4GB RAM Android 14 devices, Circuit Breaker (3 consecutive failures in 10 min -> halt + high-priority notification), Dry-Run crosshair target overlay, minimizable floating macro control bar, USD/KRW token cost dashboard, and log export.
+
 ## Build & Test
 
 ```bash
 cd freefall-android
-gradle testDebugUnitTest      # Run offline unit tests
-gradle assembleDebug          # Build installable Android APK
+./gradlew testDebugUnitTest lintDebug assembleDebug   # Run unit tests, Lint, and build debug APK
+./gradlew assembleRelease                             # Build minified release APK
 ```
 
-APK output: `app/build/outputs/apk/debug/app-debug.apk`
+Debug APK output: `app/build/outputs/apk/debug/app-debug.apk`

@@ -37,6 +37,16 @@ import com.freefall.android.core.security.SecretRedactor
 import com.freefall.android.data.FreefallPreferences
 import com.freefall.android.data.FreefallSettingsState
 import com.freefall.android.data.SecretKeyStore
+import com.freefall.android.macro.ai.QwenPopupClient
+import com.freefall.android.macro.data.MacroRepository
+import com.freefall.android.macro.engine.HybridMacroEngine
+import com.freefall.android.macro.engine.MacroCapturedFrame
+import com.freefall.android.macro.engine.MacroDeviceBridge
+import com.freefall.android.macro.model.DryRunOverlayTarget
+import com.freefall.android.macro.model.HybridMacroState
+import com.freefall.android.macro.model.MacroAiEndpoint
+import com.freefall.android.macro.vision.BitmapImageProcessor
+import com.freefall.android.macro.vision.EncodedMacroImage
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -221,6 +231,95 @@ class FreefallController(private val appContext: Context) {
         }
     )
 
+    val macroRepository = MacroRepository(appContext)
+    val qwenPopupClient = QwenPopupClient()
+
+    private val macroDeviceBridge = object : MacroDeviceBridge {
+        override suspend fun captureFrame(
+            minIntervalMs: Long,
+            includePreview: Boolean,
+            includeAiImage: Boolean
+        ): Result<MacroCapturedFrame> {
+            val ax = FreefallAccessibilityService.instance
+                ?: return Result.failure(IllegalStateException("Accessibility Service is not enabled."))
+            val bmp = ax.captureMacroBitmap(minIntervalMs).getOrElse { return Result.failure(it) }
+            return try {
+                val width = bmp.width.coerceAtLeast(1)
+                val height = bmp.height.coerceAtLeast(1)
+                val raster = BitmapImageProcessor.toLumaRaster(bmp)
+                val previewBytes = if (includePreview) BitmapImageProcessor.encodePreviewJpeg(bmp) else null
+                val aiSettings = macroRepository.snapshot.value.aiSettings
+                val preEncoded = if (includeAiImage) {
+                    BitmapImageProcessor.encodeForAi(
+                        source = bmp,
+                        maxLongSidePx = aiSettings.maxImageLongSidePx,
+                        format = aiSettings.imageFormat,
+                        quality = aiSettings.imageQuality
+                    )
+                } else {
+                    null
+                }
+                Result.success(
+                    MacroCapturedFrame(
+                        raster = raster,
+                        bitmapWidth = width,
+                        bitmapHeight = height,
+                        capturedAtMs = System.currentTimeMillis(),
+                        previewJpegBytes = previewBytes,
+                        hasAiImage = preEncoded != null,
+                        encodeForAi = {
+                            preEncoded ?: EncodedMacroImage(
+                                base64 = "",
+                                mimeType = aiSettings.imageFormat.mimeType,
+                                encodedWidth = 0,
+                                encodedHeight = 0,
+                                byteCount = 0
+                            )
+                        }
+                    )
+                )
+            } finally {
+                if (!bmp.isRecycled) bmp.recycle()
+            }
+        }
+
+        override suspend fun tapPixel(x: Int, y: Int): Boolean {
+            return FreefallAccessibilityService.instance?.dispatchMacroTap(x, y) ?: false
+        }
+
+        override fun isAccessibilityReady(): Boolean =
+            FreefallAccessibilityService.isConnected.value && FreefallAccessibilityService.instance != null
+
+        override fun showDryRunTarget(target: DryRunOverlayTarget) {
+            FreefallOverlayService.instance?.showDryRunTarget(target)
+        }
+
+        override fun clearDryRunTargets() {
+            FreefallOverlayService.instance?.clearDryRunTargets()
+        }
+
+        override fun sendAlertNotification(title: String, message: String) {
+            FreefallOverlayService.postHighPriorityAlert(appContext, title, message)
+        }
+
+        override fun onMacroStateChanged(state: HybridMacroState, detail: String, dryRun: Boolean) {
+            FreefallOverlayService.instance?.updateMacroStatus(state, detail, dryRun)
+        }
+    }
+
+    val macroEngine = HybridMacroEngine(
+        scope = scope,
+        repository = macroRepository,
+        bridge = macroDeviceBridge,
+        aiSolver = qwenPopupClient,
+        apiKeyProvider = { endpoint ->
+            when (endpoint) {
+                MacroAiEndpoint.OPENROUTER -> keyStore.getApiKey(ProviderType.OPENROUTER)
+                MacroAiEndpoint.DASHSCOPE -> keyStore.getDashScopeApiKey()
+            }
+        }
+    )
+
     private var liveFrameLoopJob: Job? = null
 
     init {
@@ -241,7 +340,28 @@ class FreefallController(private val appContext: Context) {
 
     fun isWorkingOrConfirming(): Boolean {
         val st = brainEngine.activeTask.value?.status
-        return st == TaskStatus.RUNNING || _pendingInAppConfirm.value != null || liveClient.status.value.active
+        return st == TaskStatus.RUNNING ||
+            _pendingInAppConfirm.value != null ||
+            liveClient.status.value.active ||
+            macroEngine.isActive()
+    }
+
+    fun onAccessibilityDisconnected() {
+        macroEngine.onAccessibilityDisconnected()
+    }
+
+    fun captureAnchorFromFloatingBar() {
+        scope.launch {
+            macroEngine.captureReferenceScreen(registerDefaultAnchorsIfEmpty = true)
+        }
+    }
+
+    fun setFloatingMacroControlsVisible(visible: Boolean) {
+        if (visible) {
+            FreefallOverlayService.startWithMacroControls(appContext)
+        } else {
+            FreefallOverlayService.instance?.setMacroControlsVisible(false)
+        }
     }
 
     fun submitRequest(text: String) {
@@ -362,6 +482,9 @@ class FreefallController(private val appContext: Context) {
 
     fun stopAll(reason: String = "Stopped") {
         stopLiveMode()
+        if (macroEngine.isActive()) {
+            macroEngine.stopMacro(reason)
+        }
         voiceController.cancelListening()
         voiceController.stopSpeaking()
         FreefallOverlayService.instance?.cancelConfirmation()

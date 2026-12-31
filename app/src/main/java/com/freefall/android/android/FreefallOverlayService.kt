@@ -37,6 +37,8 @@ import com.freefall.android.core.brain.PendingConfirmation
 import com.freefall.android.core.model.BuddyState
 import com.freefall.android.core.model.FlightSpeed
 import com.freefall.android.core.model.InputMode
+import com.freefall.android.macro.model.DryRunOverlayTarget
+import com.freefall.android.macro.model.HybridMacroState
 import com.freefall.android.ui.MainActivity
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -44,11 +46,12 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 /**
- * Foreground Service managing Freefall's four floating system overlays on Android:
- * 1. Non-touchable full-screen companion & Guide ink canvas (`FreefallCanvasView`)
+ * Foreground Service managing Freefall's floating system overlays on Android:
+ * 1. Non-touchable full-screen companion, Guide ink & Dry-Run target canvas (`FreefallCanvasView`)
  * 2. Draggable floating Companion Pill (live status, Mic push-to-talk, one-tap Stop, expand Command Box)
  * 3. Always-visible Confirmation Pill (renders even when companion is hidden; stays until answered)
  * 4. Written Answer Card with Copy / Insert / Close buttons
+ * 5. Minimizable Floating Hybrid Macro Control Bar (Start/Pause, Stop, Anchor capture, Dry-Run toggle)
  */
 class FreefallOverlayService : Service() {
 
@@ -63,6 +66,18 @@ class FreefallOverlayService : Service() {
     private var pillStopBtn: TextView? = null
     private var pillMicBtn: TextView? = null
     private var pillParams: WindowManager.LayoutParams? = null
+
+    private var macroPanelContainer: LinearLayout? = null
+    private var macroMiniRow: LinearLayout? = null
+    private var macroExpandedPanel: LinearLayout? = null
+    private var macroStateDot: View? = null
+    private var macroMiniText: TextView? = null
+    private var macroHeaderText: TextView? = null
+    private var macroStartPauseBtn: TextView? = null
+    private var macroDryRunBtn: TextView? = null
+    private var macroMinimized: Boolean = false
+    private var macroState: HybridMacroState = HybridMacroState.IDLE
+    private var macroDryRun: Boolean = false
 
     private var commandBoxView: View? = null
     private var confirmOverlayView: View? = null
@@ -82,6 +97,9 @@ class FreefallOverlayService : Service() {
         if (Settings.canDrawOverlays(this)) {
             attachCanvasOverlay()
             attachFloatingPill()
+            if (_macroControlsVisible.value) {
+                attachMacroControlsOverlay()
+            }
         }
     }
 
@@ -93,6 +111,7 @@ class FreefallOverlayService : Service() {
                 return START_NOT_STICKY
             }
             ACTION_TOGGLE_COMMAND_BOX -> mainHandler.post { toggleCommandBox() }
+            ACTION_SHOW_MACRO_CONTROLS -> mainHandler.post { setMacroControlsVisible(true) }
         }
         return START_STICKY
     }
@@ -101,6 +120,7 @@ class FreefallOverlayService : Service() {
         cancelConfirmation()
         dismissCommandBox()
         dismissAnswerCard()
+        detachMacroControlsOverlay()
         detachView(pillContainer)
         detachView(canvasView)
         pillContainer = null
@@ -619,6 +639,288 @@ class FreefallOverlayService : Service() {
         }
     }
 
+    fun showDryRunTarget(target: DryRunOverlayTarget) {
+        mainHandler.post { canvasView?.showDryRunTarget(target) }
+    }
+
+    fun clearDryRunTargets() {
+        mainHandler.post { canvasView?.clearDryRunTargets() }
+    }
+
+    fun setMacroControlsVisible(visible: Boolean) {
+        _macroControlsVisible.value = visible
+        mainHandler.post {
+            if (visible) {
+                if (macroPanelContainer == null && Settings.canDrawOverlays(this)) {
+                    attachMacroControlsOverlay()
+                }
+                refreshMacroControlsUi()
+            } else {
+                detachMacroControlsOverlay()
+            }
+        }
+    }
+
+    fun updateMacroStatus(state: HybridMacroState, detail: String, dryRun: Boolean) {
+        macroState = state
+        macroDryRun = dryRun
+        mainHandler.post {
+            refreshMacroControlsUi()
+            if (state != HybridMacroState.IDLE) {
+                val nm = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
+                val suffix = if (dryRun) " [DRY-RUN]" else ""
+                nm.notify(NOTIF_ID, buildNotification("Macro ${state.label}$suffix: ${detail.take(36)}"))
+            }
+        }
+    }
+
+    private fun attachMacroControlsOverlay() {
+        if (macroPanelContainer != null || !Settings.canDrawOverlays(this)) return
+
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = roundedBg(
+                Color.argb(242, 18, 20, 27),
+                radiusDp = 16f,
+                strokeColor = Color.argb(95, 255, 143, 97)
+            )
+            setPadding(dp(8), dp(6), dp(8), dp(6))
+        }
+
+        // Minimized pill row (tap to expand)
+        val miniRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            visibility = if (macroMinimized) View.VISIBLE else View.GONE
+        }
+        val dot = View(this).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(9), dp(9)).apply { marginEnd = dp(6) }
+            background = roundedBg(Color.rgb(0x1F, 0xA9, 0x71), radiusDp = 5f)
+        }
+        val miniText = TextView(this).apply {
+            text = "Macro ▸"
+            setTextColor(Color.WHITE)
+            textSize = 11.5f
+            typeface = Typeface.DEFAULT_BOLD
+            setPadding(dp(2), dp(2), dp(4), dp(2))
+        }
+        miniRow.addView(dot)
+        miniRow.addView(miniText)
+
+        // Expanded compact control panel
+        val expanded = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = if (macroMinimized) View.GONE else View.VISIBLE
+        }
+        val headerRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(2), 0, dp(2), dp(6))
+        }
+        val headerText = TextView(this).apply {
+            text = "Macro: Idle"
+            setTextColor(Color.rgb(0xF3, 0xF4, 0xF7))
+            textSize = 11.5f
+            typeface = Typeface.DEFAULT_BOLD
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        val minBtn = TextView(this).apply {
+            text = " − "
+            setTextColor(Color.rgb(0xA4, 0xA9, 0xB5))
+            textSize = 14f
+            typeface = Typeface.DEFAULT_BOLD
+            setPadding(dp(6), dp(1), dp(4), dp(1))
+            setOnClickListener {
+                macroMinimized = true
+                refreshMacroControlsUi()
+            }
+        }
+        val closeBtn = TextView(this).apply {
+            text = " ✕ "
+            setTextColor(Color.rgb(0xA4, 0xA9, 0xB5))
+            textSize = 12f
+            setPadding(dp(4), dp(1), dp(2), dp(1))
+            setOnClickListener { setMacroControlsVisible(false) }
+        }
+        headerRow.addView(headerText)
+        headerRow.addView(minBtn)
+        headerRow.addView(closeBtn)
+
+        val btnRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+
+        fun makeActionChip(label: String, bgColor: Int, onClick: () -> Unit): TextView = TextView(this).apply {
+            text = label
+            setTextColor(Color.WHITE)
+            textSize = 11f
+            typeface = Typeface.DEFAULT_BOLD
+            background = roundedBg(bgColor, radiusDp = 8f)
+            setPadding(dp(8), dp(5), dp(8), dp(5))
+            setOnClickListener { onClick() }
+        }
+
+        val startPauseBtn = makeActionChip("Start", Color.rgb(0x1F, 0xA9, 0x71)) {
+            val ctrl = FreefallController.instanceOrNull() ?: return@makeActionChip
+            when (ctrl.macroEngine.state.value) {
+                HybridMacroState.IDLE, HybridMacroState.HALTED_CIRCUIT_BREAKER -> ctrl.macroEngine.startMacro()
+                HybridMacroState.PAUSED -> ctrl.macroEngine.resumeMacro()
+                else -> ctrl.macroEngine.pauseMacro("Paused from floating bar")
+            }
+        }
+        val stopBtn = makeActionChip("Stop", Color.rgb(0xE3, 0x36, 0x5A)) {
+            FreefallController.instanceOrNull()?.macroEngine?.stopMacro("Stopped from floating bar")
+        }
+        val anchorBtn = makeActionChip("Anchor", Color.rgb(0x5E, 0x9B, 0xFF)) {
+            FreefallController.instanceOrNull()?.captureAnchorFromFloatingBar()
+        }
+        val dryRunBtn = makeActionChip("Dry", Color.rgb(0x34, 0x38, 0x46)) {
+            val ctrl = FreefallController.instanceOrNull() ?: return@makeActionChip
+            val next = !ctrl.macroRepository.snapshot.value.aiSettings.dryRunMode
+            ctrl.macroEngine.setDryRunMode(next)
+        }
+
+        btnRow.addView(startPauseBtn)
+        btnRow.addView(View(this).apply { layoutParams = LinearLayout.LayoutParams(dp(5), 1) })
+        btnRow.addView(stopBtn)
+        btnRow.addView(View(this).apply { layoutParams = LinearLayout.LayoutParams(dp(5), 1) })
+        btnRow.addView(anchorBtn)
+        btnRow.addView(View(this).apply { layoutParams = LinearLayout.LayoutParams(dp(5), 1) })
+        btnRow.addView(dryRunBtn)
+
+        expanded.addView(headerRow)
+        expanded.addView(btnRow)
+
+        root.addView(miniRow)
+        root.addView(expanded)
+
+        val lp = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            x = dp(16)
+            y = dp(210)
+        }
+
+        var initX = 0
+        var initY = 0
+        var touchX = 0f
+        var touchY = 0f
+        var moved = false
+        root.setOnTouchListener { v, ev ->
+            when (ev.action) {
+                MotionEvent.ACTION_DOWN -> {
+                    initX = lp.x
+                    initY = lp.y
+                    touchX = ev.rawX
+                    touchY = ev.rawY
+                    moved = false
+                    true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = (ev.rawX - touchX).toInt()
+                    val dy = (ev.rawY - touchY).toInt()
+                    if (kotlin.math.abs(dx) > 8 || kotlin.math.abs(dy) > 8) {
+                        moved = true
+                        lp.x = initX + dx
+                        lp.y = initY + dy
+                        runCatching { wm.updateViewLayout(root, lp) }
+                    }
+                    true
+                }
+                MotionEvent.ACTION_UP -> {
+                    if (!moved && macroMinimized) {
+                        v.performClick()
+                        macroMinimized = false
+                        refreshMacroControlsUi()
+                    }
+                    true
+                }
+                else -> false
+            }
+        }
+
+        runCatching { wm.addView(root, lp) }.onSuccess {
+            macroPanelContainer = root
+            macroMiniRow = miniRow
+            macroExpandedPanel = expanded
+            macroStateDot = dot
+            macroMiniText = miniText
+            macroHeaderText = headerText
+            macroStartPauseBtn = startPauseBtn
+            macroDryRunBtn = dryRunBtn
+            refreshMacroControlsUi()
+        }
+    }
+
+    private fun refreshMacroControlsUi() {
+        macroMiniRow?.visibility = if (macroMinimized) View.VISIBLE else View.GONE
+        macroExpandedPanel?.visibility = if (macroMinimized) View.GONE else View.VISIBLE
+
+        val dotColor = when (macroState) {
+            HybridMacroState.RUNNING_MACRO -> Color.rgb(0x1F, 0xA9, 0x71)
+            HybridMacroState.RESOLVING_POPUP_CACHE -> Color.rgb(0x38, 0xC9, 0x8B)
+            HybridMacroState.RESOLVING_POPUP_AI, HybridMacroState.LEARNING_MACRO -> Color.rgb(0xFF, 0x62, 0x33)
+            HybridMacroState.DETECTING_ANOMALY, HybridMacroState.VERIFYING_RECOVERY, HybridMacroState.CAPTURING_ANCHOR -> Color.rgb(0x5E, 0x9B, 0xFF)
+            HybridMacroState.PAUSED -> Color.rgb(0xF2, 0xA6, 0x00)
+            HybridMacroState.HALTED_CIRCUIT_BREAKER -> Color.rgb(0xE3, 0x36, 0x5A)
+            HybridMacroState.IDLE -> Color.rgb(0x88, 0x90, 0x9E)
+        }
+        macroStateDot?.background = roundedBg(dotColor, radiusDp = 5f)
+        val dryBadge = if (macroDryRun) " [DRY]" else ""
+        val shortName = when (macroState) {
+            HybridMacroState.RUNNING_MACRO -> "0원"
+            HybridMacroState.RESOLVING_POPUP_CACHE -> "Cache"
+            HybridMacroState.RESOLVING_POPUP_AI -> "AI"
+            HybridMacroState.DETECTING_ANOMALY -> "Check"
+            HybridMacroState.VERIFYING_RECOVERY -> "Verify"
+            HybridMacroState.PAUSED -> "Pause"
+            HybridMacroState.HALTED_CIRCUIT_BREAKER -> "HALT"
+            HybridMacroState.LEARNING_MACRO -> "Learn"
+            HybridMacroState.CAPTURING_ANCHOR -> "Anchor"
+            HybridMacroState.IDLE -> "Idle"
+        }
+        macroMiniText?.text = "M:$shortName$dryBadge ▸"
+        macroHeaderText?.text = "Macro: ${macroState.label}$dryBadge"
+
+        val isRunningNow = macroState !in setOf(
+            HybridMacroState.IDLE,
+            HybridMacroState.PAUSED,
+            HybridMacroState.HALTED_CIRCUIT_BREAKER
+        )
+        macroStartPauseBtn?.text = when {
+            isRunningNow -> "Pause"
+            macroState == HybridMacroState.PAUSED -> "Resume"
+            else -> "Start"
+        }
+        macroStartPauseBtn?.background = roundedBg(
+            if (isRunningNow) Color.rgb(0xF2, 0xA6, 0x00) else Color.rgb(0x1F, 0xA9, 0x71),
+            radiusDp = 8f
+        )
+        macroDryRunBtn?.text = if (macroDryRun) "Dry:ON" else "Dry"
+        macroDryRunBtn?.background = roundedBg(
+            if (macroDryRun) Color.rgb(0xFF, 0x62, 0x33) else Color.rgb(0x34, 0x38, 0x46),
+            radiusDp = 8f
+        )
+    }
+
+    private fun detachMacroControlsOverlay() {
+        detachView(macroPanelContainer)
+        macroPanelContainer = null
+        macroMiniRow = null
+        macroExpandedPanel = null
+        macroStateDot = null
+        macroMiniText = null
+        macroHeaderText = null
+        macroStartPauseBtn = null
+        macroDryRunBtn = null
+    }
+
     private fun dismissCommandBox() {
         detachView(commandBoxView)
         commandBoxView = null
@@ -648,17 +950,7 @@ class FreefallOverlayService : Service() {
     private fun dp(value: Int): Int = (value * density).toInt()
 
     private fun ensureNotificationChannel() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val ch = NotificationChannel(
-                CHANNEL_ID,
-                getString(R.string.notification_channel_name),
-                NotificationManager.IMPORTANCE_LOW
-            ).apply {
-                description = getString(R.string.notification_channel_desc)
-            }
-            val nm = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
-            nm.createNotificationChannel(ch)
-        }
+        ensureNotificationChannels(this)
     }
 
     private fun buildNotification(statusText: String): Notification {
@@ -690,10 +982,13 @@ class FreefallOverlayService : Service() {
 
     companion object {
         const val CHANNEL_ID = "freefall_companion"
+        const val ALERT_CHANNEL_ID = "freefall_macro_alerts"
         const val NOTIF_ID = 4040
+        const val ALERT_NOTIF_ID = 4045
         const val ACTION_STOP_TASK = "com.freefall.android.STOP_TASK"
         const val ACTION_STOP_SERVICE = "com.freefall.android.STOP_SERVICE"
         const val ACTION_TOGGLE_COMMAND_BOX = "com.freefall.android.TOGGLE_COMMAND_BOX"
+        const val ACTION_SHOW_MACRO_CONTROLS = "com.freefall.android.SHOW_MACRO_CONTROLS"
 
         @Volatile
         var instance: FreefallOverlayService? = null
@@ -702,8 +997,71 @@ class FreefallOverlayService : Service() {
         private val _isRunning = MutableStateFlow(false)
         val isRunning: StateFlow<Boolean> = _isRunning.asStateFlow()
 
+        private val _macroControlsVisible = MutableStateFlow(false)
+        val macroControlsVisible: StateFlow<Boolean> = _macroControlsVisible.asStateFlow()
+
+        fun ensureNotificationChannels(context: Context) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val nm = context.getSystemService(NOTIFICATION_SERVICE) as NotificationManager
+                val companionCh = NotificationChannel(
+                    CHANNEL_ID,
+                    context.getString(R.string.notification_channel_name),
+                    NotificationManager.IMPORTANCE_LOW
+                ).apply {
+                    description = context.getString(R.string.notification_channel_desc)
+                }
+                val alertCh = NotificationChannel(
+                    ALERT_CHANNEL_ID,
+                    "Freefall Macro Safety Alerts",
+                    NotificationManager.IMPORTANCE_HIGH
+                ).apply {
+                    description = "High-priority alerts for Circuit Breaker halts, safety ABORTs, and Accessibility interruptions"
+                }
+                nm.createNotificationChannel(companionCh)
+                nm.createNotificationChannel(alertCh)
+            }
+        }
+
+        fun postHighPriorityAlert(context: Context, title: String, message: String) {
+            runCatching {
+                ensureNotificationChannels(context)
+                val openApp = PendingIntent.getActivity(
+                    context,
+                    11,
+                    Intent(context, MainActivity::class.java),
+                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+                )
+                val notif = NotificationCompat.Builder(context, ALERT_CHANNEL_ID)
+                    .setSmallIcon(R.drawable.ic_freefall_tile)
+                    .setContentTitle(title)
+                    .setContentText(message)
+                    .setStyle(NotificationCompat.BigTextStyle().bigText(message))
+                    .setPriority(NotificationCompat.PRIORITY_HIGH)
+                    .setAutoCancel(true)
+                    .setContentIntent(openApp)
+                    .build()
+                val nm = context.getSystemService(NOTIFICATION_SERVICE) as NotificationManager
+                nm.notify(ALERT_NOTIF_ID, notif)
+            }
+        }
+
         fun start(context: Context) {
             val intent = Intent(context, FreefallOverlayService::class.java)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                context.startForegroundService(intent)
+            } else {
+                context.startService(intent)
+            }
+        }
+
+        fun startWithMacroControls(context: Context) {
+            _macroControlsVisible.value = true
+            val existing = instance
+            if (existing != null) {
+                existing.setMacroControlsVisible(true)
+                return
+            }
+            val intent = Intent(context, FreefallOverlayService::class.java).setAction(ACTION_SHOW_MACRO_CONTROLS)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 context.startForegroundService(intent)
             } else {

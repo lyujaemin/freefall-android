@@ -14,12 +14,14 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.util.DisplayMetrics
+import android.util.Log
 import android.view.Display
 import android.view.KeyEvent
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
+import androidx.annotation.RequiresApi
 import com.freefall.android.FreefallController
 import com.freefall.android.core.brain.ExecutionOutcome
 import com.freefall.android.core.commands.Command
@@ -30,10 +32,13 @@ import com.freefall.android.core.model.InputMode
 import com.freefall.android.core.model.ScreenFrame
 import com.freefall.android.core.security.PasswordManagerDetector
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import java.util.UUID
@@ -54,6 +59,12 @@ class FreefallAccessibilityService : AccessibilityService() {
     private val frameSeqCounter = AtomicInteger(0)
     private var lastKillKeyTimeMs = 0L
     private var lastKillKeyCode = -1
+
+    // Serializes takeScreenshot() calls and guards against ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT
+    private val screenshotMutex = Mutex()
+
+    @Volatile
+    private var lastScreenshotAttemptMs = 0L
 
     // Map tableId -> (elementN -> AccessibilityNodeInfo snapshot) for fast semantic execution
     private var cachedTableId: String = ""
@@ -77,6 +88,7 @@ class FreefallAccessibilityService : AccessibilityService() {
         _isConnected.value = false
         instance = null
         clearCachedNodes()
+        FreefallController.instanceOrNull()?.onAccessibilityDisconnected()
         return super.onUnbind(intent)
     }
 
@@ -84,6 +96,7 @@ class FreefallAccessibilityService : AccessibilityService() {
         _isConnected.value = false
         instance = null
         clearCachedNodes()
+        FreefallController.instanceOrNull()?.onAccessibilityDisconnected()
         super.onDestroy()
     }
 
@@ -167,8 +180,11 @@ class FreefallAccessibilityService : AccessibilityService() {
             )
         }
 
-        val rawBitmap = takeScreenshotApi30() ?: return@withContext null
+        val captureResult = takeScreenshotApi30(minIntervalMs = 1_500L)
+        val rawBitmap = (captureResult as? ScreenshotCaptureResult.Success)?.bitmap ?: return@withContext null
         try {
+            val actualW = rawBitmap.width.coerceAtLeast(1)
+            val actualH = rawBitmap.height.coerceAtLeast(1)
             val mutable = rawBitmap.copy(Bitmap.Config.ARGB_8888, true)
             val canvas = Canvas(mutable)
             val blackPaint = Paint().apply { color = Color.BLACK; style = Paint.Style.FILL }
@@ -201,13 +217,16 @@ class FreefallAccessibilityService : AccessibilityService() {
                     canvas.drawRect(0f, 0f, mutable.width.toFloat(), mutable.height.toFloat(), blackPaint)
                 } else {
                     val masked = Bitmap.createBitmap(mutable.width, mutable.height, Bitmap.Config.ARGB_8888)
-                    val mc = Canvas(masked)
-                    mc.drawColor(Color.BLACK)
-                    for (r in allowedRects) {
-                        mc.drawBitmap(mutable, r, r, null)
+                    try {
+                        val mc = Canvas(masked)
+                        mc.drawColor(Color.BLACK)
+                        for (r in allowedRects) {
+                            mc.drawBitmap(mutable, r, r, null)
+                        }
+                        canvas.drawBitmap(masked, 0f, 0f, null)
+                    } finally {
+                        if (!masked.isRecycled) masked.recycle()
                     }
-                    canvas.drawBitmap(masked, 0f, 0f, null)
-                    masked.recycle()
                 }
             }
 
@@ -224,17 +243,22 @@ class FreefallAccessibilityService : AccessibilityService() {
                 mutable
             }
 
-            val hash = computeQuickHash(finalBmp)
-            val baos = ByteArrayOutputStream()
-            finalBmp.compress(Bitmap.CompressFormat.JPEG, 72, baos)
-            val jpeg = baos.toByteArray()
-            if (finalBmp !== mutable) finalBmp.recycle()
-            mutable.recycle()
+            val jpeg: ByteArray
+            val hash: Long
+            try {
+                hash = computeQuickHash(finalBmp)
+                val baos = ByteArrayOutputStream()
+                finalBmp.compress(Bitmap.CompressFormat.JPEG, 72, baos)
+                jpeg = baos.toByteArray()
+            } finally {
+                if (finalBmp !== mutable && !finalBmp.isRecycled) finalBmp.recycle()
+                if (!mutable.isRecycled) mutable.recycle()
+            }
 
             ScreenFrame(
                 jpegBytes = jpeg,
-                width = screenW,
-                height = screenH,
+                width = actualW,
+                height = actualH,
                 seq = seq,
                 capturedAtMs = System.currentTimeMillis(),
                 contentHash = hash,
@@ -243,9 +267,31 @@ class FreefallAccessibilityService : AccessibilityService() {
                 isMaskedPasswordManager = maskedPw
             )
         } finally {
-            rawBitmap.recycle()
+            if (!rawBitmap.isRecycled) rawBitmap.recycle()
         }
     }
+
+    /**
+     * Low-overhead software Bitmap capture for the Hybrid Macro engine.
+     * Caller MUST recycle the returned Bitmap immediately inside `try/finally`.
+     */
+    suspend fun captureMacroBitmap(minIntervalMs: Long = 1_500L): Result<Bitmap> = withContext(Dispatchers.Default) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            return@withContext Result.failure(UnsupportedOperationException("AccessibilityService.takeScreenshot requires Android 11+ (API 30+)."))
+        }
+        when (val res = takeScreenshotApi30(minIntervalMs)) {
+            is ScreenshotCaptureResult.Success -> Result.success(res.bitmap)
+            is ScreenshotCaptureResult.Failure -> Result.failure(
+                IllegalStateException("takeScreenshot failed: ${res.errorName} (code=${res.errorCode})")
+            )
+        }
+    }
+
+    /**
+     * Direct pixel tap via AccessibilityService.dispatchGesture() for the local repeating macro loop.
+     */
+    suspend fun dispatchMacroTap(x: Int, y: Int, durationMs: Long = 55L): Boolean =
+        dispatchTap(x, y, durationMs)
 
     /**
      * Build Freefall's numbered `#N` Accessibility Element Table.
@@ -752,41 +798,128 @@ class FreefallAccessibilityService : AccessibilityService() {
             if (!started && cont.isActive) cont.resume(false)
         }
 
-    private suspend fun takeScreenshotApi30(): Bitmap? {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return null
-        return suspendCancellableCoroutine { cont ->
-            takeScreenshot(
-                Display.DEFAULT_DISPLAY,
-                mainExecutor,
-                object : TakeScreenshotCallback {
-                    override fun onSuccess(screenshot: ScreenshotResult) {
-                        val bmp = runCatching {
-                            Bitmap.wrapHardwareBuffer(screenshot.hardwareBuffer, screenshot.colorSpace)
-                        }.getOrNull()
-                        screenshot.hardwareBuffer.close()
-                        if (cont.isActive) cont.resume(bmp)
-                    }
+    private sealed class ScreenshotCaptureResult {
+        data class Success(val bitmap: Bitmap) : ScreenshotCaptureResult()
+        data class Failure(val errorCode: Int, val errorName: String) : ScreenshotCaptureResult()
+    }
 
-                    override fun onFailure(errorCode: Int) {
-                        if (cont.isActive) cont.resume(null)
-                    }
-                }
-            )
+    /**
+     * Android 11–16+ safe `AccessibilityService.takeScreenshot()` wrapper:
+     * - Uses `Display.DEFAULT_DISPLAY` directly (avoids Android 16+ service-context display crashes)
+     * - Serialized via `screenshotMutex` with minimum interval guard (1000..10000ms, default 1500ms)
+     * - Logs every `onFailure(errorCode)` with constant name
+     * - Retries once after interval wait (no exponential backoff) on `ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT`
+     * - Guarantees immediate `hardwareBuffer.close()` and hardware `Bitmap.recycle()` in `try/finally`
+     */
+    private suspend fun takeScreenshotApi30(minIntervalMs: Long = 1_500L): ScreenshotCaptureResult {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            return ScreenshotCaptureResult.Failure(-1, "API_BELOW_30")
         }
+        val safeMinGap = minIntervalMs.coerceIn(1_000L, 10_000L)
+        return screenshotMutex.withLock {
+            val elapsed = System.currentTimeMillis() - lastScreenshotAttemptMs
+            if (lastScreenshotAttemptMs > 0L && elapsed in 0 until safeMinGap) {
+                delay(safeMinGap - elapsed)
+            }
+            val first = captureOnceApi30()
+            if (first is ScreenshotCaptureResult.Failure &&
+                first.errorCode == ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT
+            ) {
+                Log.w(TAG, "takeScreenshot interval too short; waiting ${safeMinGap}ms before single retry")
+                delay(safeMinGap)
+                return@withLock captureOnceApi30()
+            }
+            first
+        }
+    }
+
+    @RequiresApi(Build.VERSION_CODES.R)
+    private suspend fun captureOnceApi30(): ScreenshotCaptureResult {
+        lastScreenshotAttemptMs = System.currentTimeMillis()
+        return suspendCancellableCoroutine { cont ->
+            try {
+                takeScreenshot(
+                    Display.DEFAULT_DISPLAY,
+                    mainExecutor,
+                    object : TakeScreenshotCallback {
+                        override fun onSuccess(screenshot: ScreenshotResult) {
+                            val softwareBitmap = try {
+                                val hwBmp = Bitmap.wrapHardwareBuffer(
+                                    screenshot.hardwareBuffer,
+                                    screenshot.colorSpace
+                                )
+                                if (hwBmp != null) {
+                                    try {
+                                        hwBmp.copy(Bitmap.Config.ARGB_8888, false)
+                                    } finally {
+                                        if (!hwBmp.isRecycled) hwBmp.recycle()
+                                    }
+                                } else {
+                                    null
+                                }
+                            } catch (t: Throwable) {
+                                Log.e(TAG, "Failed to copy screenshot hardware buffer: ${t.message}")
+                                null
+                            } finally {
+                                runCatching { screenshot.hardwareBuffer.close() }
+                            }
+
+                            if (!cont.isActive) {
+                                if (softwareBitmap != null && !softwareBitmap.isRecycled) {
+                                    softwareBitmap.recycle()
+                                }
+                                return
+                            }
+                            if (softwareBitmap != null) {
+                                cont.resume(ScreenshotCaptureResult.Success(softwareBitmap))
+                            } else {
+                                cont.resume(ScreenshotCaptureResult.Failure(-2, "HARDWARE_BUFFER_COPY_FAILED"))
+                            }
+                        }
+
+                        override fun onFailure(errorCode: Int) {
+                            val name = mapScreenshotErrorCode(errorCode)
+                            Log.w(TAG, "takeScreenshot onFailure: code=$errorCode ($name)")
+                            if (cont.isActive) {
+                                cont.resume(ScreenshotCaptureResult.Failure(errorCode, name))
+                            }
+                        }
+                    }
+                )
+            } catch (t: Throwable) {
+                Log.e(TAG, "takeScreenshot threw exception: ${t.message}")
+                if (cont.isActive) {
+                    cont.resume(ScreenshotCaptureResult.Failure(-3, t.javaClass.simpleName))
+                }
+            }
+        }
+    }
+
+    private fun mapScreenshotErrorCode(errorCode: Int): String = when (errorCode) {
+        ERROR_TAKE_SCREENSHOT_INTERNAL_ERROR -> "ERROR_TAKE_SCREENSHOT_INTERNAL_ERROR"
+        ERROR_TAKE_SCREENSHOT_NO_ACCESSIBILITY_ACCESS -> "ERROR_TAKE_SCREENSHOT_NO_ACCESSIBILITY_ACCESS"
+        ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT -> "ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT"
+        ERROR_TAKE_SCREENSHOT_INVALID_DISPLAY -> "ERROR_TAKE_SCREENSHOT_INVALID_DISPLAY"
+        ERROR_TAKE_SCREENSHOT_INVALID_WINDOW -> "ERROR_TAKE_SCREENSHOT_INVALID_WINDOW"
+        ERROR_TAKE_SCREENSHOT_SECURE_WINDOW -> "ERROR_TAKE_SCREENSHOT_SECURE_WINDOW"
+        else -> "UNKNOWN_ERROR_$errorCode"
     }
 
     private fun computeQuickHash(bmp: Bitmap): Long {
         val sample = Bitmap.createScaledBitmap(bmp, 16, 16, true)
-        var hash = 1125899906842597L
-        for (y in 0 until 16) {
-            for (x in 0 until 16) {
-                val px = sample.getPixel(x, y)
-                val luma = ((Color.red(px) * 3 + Color.green(px) * 6 + Color.blue(px)) / 10) shr 4
-                hash = hash * 31L + luma
+        try {
+            var hash = 1125899906842597L
+            for (y in 0 until 16) {
+                for (x in 0 until 16) {
+                    val px = sample.getPixel(x, y)
+                    val luma = ((Color.red(px) * 3 + Color.green(px) * 6 + Color.blue(px)) / 10) shr 4
+                    hash = hash * 31L + luma
+                }
             }
+            return hash
+        } finally {
+            if (!sample.isRecycled) sample.recycle()
         }
-        sample.recycle()
-        return hash
     }
 
     private fun mapClassToRole(node: AccessibilityNodeInfo): String {
@@ -846,6 +979,8 @@ class FreefallAccessibilityService : AccessibilityService() {
     }
 
     companion object {
+        private const val TAG = "FreefallAccessibility"
+
         @Volatile
         var instance: FreefallAccessibilityService? = null
             private set

@@ -6,6 +6,7 @@ import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.EditNote
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.PlayCircle
@@ -29,6 +30,7 @@ import androidx.compose.ui.Modifier
 import com.freefall.android.FreefallController
 import com.freefall.android.ui.screens.CommandHubScreen
 import com.freefall.android.ui.screens.HistoryScreen
+import com.freefall.android.ui.screens.MacroHubScreen
 import com.freefall.android.ui.screens.NotesScreen
 import com.freefall.android.ui.screens.OnboardingFlow
 import com.freefall.android.ui.screens.SettingsScreen
@@ -74,18 +76,24 @@ private fun FreefallRoot(controller: FreefallController) {
                 NavigationBarItem(
                     selected = selectedTab == 1,
                     onClick = { selectedTab = 1 },
-                    icon = { Icon(Icons.Default.History, contentDescription = null) },
-                    label = { Text("History") }
+                    icon = { Icon(Icons.Default.Bolt, contentDescription = null) },
+                    label = { Text("Macro") }
                 )
                 NavigationBarItem(
                     selected = selectedTab == 2,
                     onClick = { selectedTab = 2 },
-                    icon = { Icon(Icons.Default.EditNote, contentDescription = null) },
-                    label = { Text("Notes") }
+                    icon = { Icon(Icons.Default.History, contentDescription = null) },
+                    label = { Text("History") }
                 )
                 NavigationBarItem(
                     selected = selectedTab == 3,
                     onClick = { selectedTab = 3 },
+                    icon = { Icon(Icons.Default.EditNote, contentDescription = null) },
+                    label = { Text("Notes") }
+                )
+                NavigationBarItem(
+                    selected = selectedTab == 4,
+                    onClick = { selectedTab = 4 },
                     icon = { Icon(Icons.Default.Settings, contentDescription = null) },
                     label = { Text("Settings") }
                 )
@@ -94,9 +102,10 @@ private fun FreefallRoot(controller: FreefallController) {
     ) { innerPadding ->
         Box(modifier = Modifier.padding(innerPadding)) {
             when (selectedTab) {
-                0 -> CommandHubScreen(controller = controller, onOpenSettings = { selectedTab = 3 })
-                1 -> HistoryScreen(controller = controller)
-                2 -> NotesScreen(controller = controller)
+                0 -> CommandHubScreen(controller = controller, onOpenSettings = { selectedTab = 4 })
+                1 -> MacroHubScreen(controller = controller)
+                2 -> HistoryScreen(controller = controller)
+                3 -> NotesScreen(controller = controller)
                 else -> SettingsScreen(controller = controller)
             }
         }
